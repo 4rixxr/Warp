@@ -1,0 +1,5 @@
+*.xcodeproj/
+build/
+.build/
+Warp/Info.plist
+*-simulator.zip

@@ -23,7 +23,7 @@ network, wirelessly (Wi-Fi) or wired, without uploading anything to the cloud.
 
 > [!IMPORTANT]
 > Warp is still in development. Device discovery, QR pairing, multi-device sending, the speed test, and the
-> language setting are new and have not been tested on real devices yet. If discovery or QR does not work,
+> language setting are new and have not been tested on Android yet. If discovery or QR does not work,
 > the IP address and pairing code always do.
 
 - [Features](#features)

@@ -2,6 +2,8 @@
 //! Generik atas Read + Write supaya lapisan TLS bisa membungkus TCP.
 //! JANGAN dibuka ke jaringan tanpa TLS dan autentikasi perangkat.
 pub mod meter;
+pub mod adapt;
+pub mod pair;
 pub mod secure;
 pub mod session;
 pub mod sha256;
@@ -144,13 +146,18 @@ fn decode_offer(mut b: &[u8]) -> Result<Vec<Entry>> {
 }
 
 /// `progress(byte_selesai, byte_total)`
-pub fn send<S: Read + Write>(s: &mut S, files: &[Source], ctl: &Control, mut progress: impl FnMut(u64, u64)) -> Result<()> {
+pub fn send<S: Read + Write>(s: &mut S, files: &[Source], ctl: &Control, progress: impl FnMut(u64, u64)) -> Result<()> {
+    send_adaptive(s, files, ctl, progress).map(|_| ())
+}
+
+/// Seperti `send`, mengembalikan ukuran potongan terakhir yang dipakai mesin adaptif.
+pub fn send_adaptive<S: Read + Write>(s: &mut S, files: &[Source], ctl: &Control, mut progress: impl FnMut(u64, u64)) -> Result<usize> {
     let offer = encode_offer(files);
     if offer.len() > MAX_FRAME || files.len() > MAX_FILES { return Err(Error::Protocol("daftar file terlalu besar")); }
     write_frame(s, OFFER, &offer)?;
     match read_frame(s)?.0 { ACCEPT => {} REJECT => return Err(Error::Rejected), _ => return Err(Error::Protocol("balasan tak terduga")) }
     let total: u64 = files.iter().map(|f| f.entry.size).sum();
-    let (mut done, mut buf) = (0u64, vec![0u8; CHUNK]);
+    let (mut done, mut buf, mut chunker) = (0u64, vec![0u8; adapt::MAX_CHUNK], adapt::Chunker::default());
     for (i, f) in files.iter().enumerate() {
         write_frame(s, BEGIN, &(i as u64).to_be_bytes())?;
         let (t, p) = read_frame(s)?;
@@ -163,16 +170,21 @@ pub fn send<S: Read + Write>(s: &mut S, files: &[Source], ctl: &Control, mut pro
         while pos < f.entry.size {
             if !ctl.gate(|| write_frame(s, PING, &[]))? { let _ = write_frame(s, CANCEL, &[]); return Err(Error::Cancelled); }
             let limit = if pos < offset { offset } else { f.entry.size };
-            let want = (limit - pos).min(CHUNK as u64) as usize;
+            let want = (limit - pos).min(chunker.size() as u64) as usize;
             file.read_exact(&mut buf[..want])?;
             hash.update(&buf[..want]);
-            if pos >= offset { write_frame(s, DATA, &buf[..want])?; }
+            if pos >= offset {
+                let started = std::time::Instant::now();
+                write_frame(s, DATA, &buf[..want])?;
+                chunker.observe(want, started.elapsed());
+            }
             pos += want as u64; done += want as u64; progress(done, total);
         }
         write_frame(s, END, &hash.finish())?;
         match read_frame(s)?.0 { OK => {} BAD => return Err(Error::Integrity(f.entry.path.clone())), CANCEL => return Err(Error::Cancelled), _ => return Err(Error::Protocol("balasan tak terduga")) }
     }
-    write_frame(s, DONE, &[])
+    write_frame(s, DONE, &[])?;
+    Ok(chunker.size())
 }
 
 static ACTIVE: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);

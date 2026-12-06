@@ -34,6 +34,10 @@ class NetModel(app: Application) : AndroidViewModel(app) {
     var total by mutableStateOf(0L); private set
     var speed by mutableStateOf(0L); private set
     var message by mutableStateOf<String?>(null); private set
+    var link by mutableStateOf<String?>(null); private set
+    val discovery = Discovery(app).also { it.start() }
+    var selected by mutableStateOf<Device?>(null)
+    private var secretBytes: ByteArray? = null
 
     private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
@@ -72,7 +76,10 @@ class NetModel(app: Application) : AndroidViewModel(app) {
                 n.inetAddresses.toList().filterIsInstance<Inet4Address>().filterNot { it.isLinkLocalAddress }.map { "${it.hostAddress}  (${n.name})" }
             }
         }.getOrDefault(emptyList())
+        secretBytes?.let { link = makeLink(addresses.map { a -> a.substringBefore(' ') }, WARP_PORT, it) }
     }
+
+    fun scanned(text: String): PairTarget? = parseLink(text).also { if (it == null) message = "QR itu bukan kode pairing Warp." }
 
     fun startReceiving() {
         if (server != null) return
@@ -82,8 +89,10 @@ class NetModel(app: Application) : AndroidViewModel(app) {
         server = listener
         val secret = randomBytes(10)
         code = formatCode(secret)
+        secretBytes = secret
         message = null
         refreshAddresses()
+        discovery.advertise()
         Thread {
             while (!listener.isClosed) {
                 val client = try { listener.accept() } catch (e: IOException) { break }
@@ -155,34 +164,109 @@ class NetModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun answer(accept: Boolean) { incoming = null; answers.offer(accept) }
-    fun stopReceiving() { runCatching { server?.close() }; server = null; code = null; answer(false) }
-    fun cancel() { control?.cancel(); val s = socket; Thread { runCatching { s?.close() } }.start() }
+    fun stopReceiving() { discovery.withdraw(); runCatching { server?.close() }; server = null; code = null; link = null; secretBytes = null; answer(false) }
+    fun cancel() { control?.cancel(); val all = (listOfNotNull(socket) + synchronized(sockets) { sockets.toList() }); Thread { all.forEach { runCatching { it.close() } } }.start() }
 
-    fun sendItems(address: String, codeText: String, items: List<Picked>) {
-        val secret = parseCode(codeText)
-        if (secret == null) { message = "Kode harus 16 karakter seperti di layar penerima."; return }
+    data class Target(val id: String, val name: String, val address: String, val code: String)
+    class TargetState(val done: Long = 0, val total: Long = 0, val speed: Long = 0, val message: String? = null)
+
+    val targets = androidx.compose.runtime.mutableStateListOf<Target>()
+    val states = androidx.compose.runtime.mutableStateMapOf<String, TargetState>()
+    var benchmarkResult by mutableStateOf<String?>(null); private set
+    private val sending = java.util.concurrent.atomic.AtomicInteger(0)
+    private val sockets = java.util.Collections.synchronizedList(mutableListOf<Socket>())
+
+    fun addTarget(name: String, address: String, code: String = "") {
+        val old = targets.indexOfFirst { it.id == address }
+        val target = Target(address, name, address, code.ifEmpty { targets.getOrNull(old)?.code ?: "" })
+        if (old >= 0) targets[old] = target else if (targets.size < 8) targets.add(target) else message = "Maksimal 8 perangkat."
+    }
+    fun setCode(id: String, code: String) { val i = targets.indexOfFirst { it.id == id }; if (i >= 0) targets[i] = targets[i].copy(code = code.uppercase()) }
+    fun removeTarget(id: String) { targets.removeAll { it.id == id }; states.remove(id) }
+
+    /** Kirim ke beberapa penerima sekaligus; tiap penerima punya koneksi terenkripsi dan kode sendiri. */
+    fun sendMany(chosen: List<Target>, items: List<Picked>) {
+        if (chosen.isEmpty() || chosen.any { parseCode(it.code) == null }) { message = "Kode harus 16 karakter seperti di layar penerima."; return }
         if (!claim()) { message = "Masih ada transfer berjalan."; return }
         val context = getApplication<Application>()
-        context.getSharedPreferences("warp", Context.MODE_PRIVATE).edit().putString("address", address).apply()
         val current = TransferControl()
-        control = current; busy = true; done = 0; total = 0; speed = 0; message = null
-        Thread {
-            val result = runCatching {
-                val sources = items.flatMap { sources(context, it) }
-                val host = address.trim().substringBefore(':')
-                val port = address.trim().substringAfter(':', "").toIntOrNull() ?: WARP_PORT
-                Socket().use { s ->
-                    socket = s
-                    s.connect(InetSocketAddress(host, port), 10_000)
-                    s.soTimeout = 60_000
-                    val channel = SecureChannel.connect(s.getInputStream(), s.getOutputStream(), secret)
-                    send(channel.input, channel.output, sources, current, progress())
-                }
-            }
-            val text = result.fold({ "Terkirim dan terverifikasi." }, { explain(it) })
-            socket = null; control = null; release()
-            ui { busy = false; message = text }
+        control = current; busy = true; done = 0; total = 0; speed = 0; message = null; benchmarkResult = null
+        states.clear(); sending.set(chosen.size)
+        for (target in chosen) Thread {
+            val result = runCatching { deliver(target, current) { context -> items.flatMap { sources(context, it) } } }
+            finishTarget(target.id, result, current)
         }.start()
+    }
+
+    /** Uji kecepatan: kirim file uji 32 MiB. Penerima tetap harus menyetujuinya. */
+    fun benchmark(target: Target) {
+        if (parseCode(target.code) == null) { message = "Kode harus 16 karakter seperti di layar penerima."; return }
+        if (!claim()) { message = "Masih ada transfer berjalan."; return }
+        val current = TransferControl()
+        control = current; busy = true; message = null; benchmarkResult = null; states.clear(); sending.set(1)
+        Thread {
+            val file = File(getApplication<Application>().cacheDir, "warp-benchmark.bin")
+            val result = runCatching {
+                val bytes = 32L * 1024 * 1024
+                var x = java.security.SecureRandom().nextLong() or 1L
+                file.outputStream().buffered().use { out ->
+                    val block = ByteArray(1024 * 1024)
+                    repeat((bytes / block.size).toInt()) {
+                        for (i in block.indices) { x = x xor (x shl 13); x = x xor (x ushr 7); x = x xor (x shl 17); block[i] = x.toByte() }
+                        out.write(block)
+                    }
+                }
+                var t0 = 0L; var done0 = 0L
+                deliver(target, current, onProgress = { d -> if (t0 == 0L) { t0 = System.nanoTime(); done0 = d } }) {
+                    listOf(Source(Entry("warp-benchmark.bin", bytes, 0)) { file.inputStream() })
+                }
+                val seconds = maxOf((System.nanoTime() - t0) / 1e9, 0.001)
+                val mbps = (bytes - done0) * 8 / seconds / 1e6
+                ui { benchmarkResult = "%.1f Mbit/s (%.1f MB/s), %.1f s".format(mbps, mbps / 8, seconds) }
+            }
+            file.delete()
+            finishTarget(target.id, result, current)
+        }.start()
+    }
+
+    private fun deliver(target: Target, current: TransferControl, onProgress: (Long) -> Unit = {}, load: (Context) -> List<Source>) {
+        val context = getApplication<Application>()
+        val secret = parseCode(target.code) ?: throw WarpException.Protocol("kode pairing tidak valid")
+        val files = load(context)
+        connectAny(parseTargets(target.address)).use { s ->
+            sockets.add(s)
+            try {
+                s.soTimeout = 60_000
+                val channel = SecureChannel.connect(s.getInputStream(), s.getOutputStream(), secret)
+                val total = files.sumOf { it.entry.size }
+                var lastTime = System.nanoTime(); var lastDone = 0L
+                send(channel.input, channel.output, files, current, { d, t ->
+                    onProgress(d)
+                    val now = System.nanoTime()
+                    if (d == t || now - lastTime >= 250_000_000) {
+                        val rate = if (now > lastTime) ((d - lastDone) * 1e9 / (now - lastTime)).toLong() else 0L
+                        lastTime = now; lastDone = d
+                        ui { states[target.id] = TargetState(d, t, rate) }
+                    }
+                })
+            } finally { sockets.remove(s) }
+        }
+    }
+
+    private fun finishTarget(id: String, result: Result<Unit>, current: TransferControl) {
+        val text = result.fold({ "Terkirim dan terverifikasi." }, { explain(it) })
+        ui { states[id] = TargetState(message = text) }
+        if (sending.decrementAndGet() == 0) { control = null; release(); ui { busy = false } }
+    }
+
+    private fun connectAny(targets: List<Pair<String, Int>>): Socket {
+        var last: IOException = IOException("alamat penerima kosong")
+        for ((host, port) in targets) {
+            val s = Socket()
+            try { s.connect(InetSocketAddress(host, port), 10_000); return s }
+            catch (e: IOException) { s.close(); last = e }
+        }
+        throw last
     }
 
     private fun sources(context: Context, item: Picked): List<Source> {
@@ -213,5 +297,5 @@ class NetModel(app: Application) : AndroidViewModel(app) {
         return out
     }
 
-    override fun onCleared() { stopReceiving(); cancel() }
+    override fun onCleared() { stopReceiving(); discovery.stop(); cancel() }
 }

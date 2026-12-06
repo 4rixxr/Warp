@@ -2,12 +2,14 @@ import PhotosUI
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
+import WarpCore
 
 struct SendView: View {
     @Environment(SelectionModel.self) private var selection
     @Environment(NetModel.self) private var net
-    @AppStorage("address") private var address = ""
+    @State private var address = ""
     @State private var code = ""
+    @State private var scanning = false
     @State private var importing = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var preview: URL?
@@ -29,14 +31,51 @@ struct SendView: View {
                         .onDelete { selection.remove(at: $0) }
                         .deleteDisabled(net.busy)
                     }
+                    Section("Perangkat tujuan") {
+                        ForEach(net.targets) { target in
+                            VStack(alignment: .leading) {
+                                HStack {
+                                    Text(target.name).lineLimit(1)
+                                    Spacer()
+                                    Button("Uji kecepatan") { net.benchmark(target) }.disabled(net.busy || target.code.isEmpty).buttonStyle(.borderless)
+                                    Button(role: .destructive) { net.removeTarget(target.id) } label: { Image(systemName: "xmark") }.disabled(net.busy).buttonStyle(.borderless)
+                                }
+                                TextField("Kode pairing", text: Binding(get: { target.code }, set: { net.setCode(target.id, $0) }))
+                                    .textInputAutocapitalization(.characters).autocorrectionDisabled().monospaced()
+                                if let state = net.states[target.id] {
+                                    if let text = state.message { Text(LocalizedStringKey(text)).font(.footnote).foregroundStyle(.tint) }
+                                    else if state.total > 0 {
+                                        ProgressView(value: Double(state.done), total: Double(state.total))
+                                        Text("\(formatSize(state.done)) / \(formatSize(state.total)) · \(formatSize(state.speed))/s").font(.footnote)
+                                    }
+                                }
+                            }
+                        }
+                        Text("Hingga 8 perangkat sekaligus. Tiap perangkat butuh kodenya sendiri.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Section("Ditemukan di sekitar") {
+                        ForEach(net.discovery.devices) { device in
+                            Button { net.addTarget(name: device.id, address: device.address) } label: { LabeledContent(device.id, value: device.os) }
+                        }
+                        if net.discovery.devices.isEmpty { Text("Belum ada penerima ditemukan.").foregroundStyle(.secondary) }
+                        Button { scanning = true } label: { Label("Scan QR", systemImage: "qrcode.viewfinder") }
+                    }
                     Section {
                         TextField("Alamat IP penerima", text: $address).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
                         TextField("Kode pairing", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().monospaced()
-                        Button { net.send(address: address, codeText: code, urls: selection.items.map(\.url)) } label: {
-                            Label("Kirim", systemImage: "paperplane").frame(maxWidth: .infinity)
+                        Button("Tambah tujuan") {
+                            net.addTarget(name: address.trimmingCharacters(in: .whitespaces), address: address.trimmingCharacters(in: .whitespaces), code: code)
+                            address = ""; code = ""
                         }
-                        .disabled(net.busy || selection.busy || address.isEmpty || code.isEmpty)
-                    } header: { Text("Perangkat tujuan") } footer: { Text(networkNotice) }
+                        .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                        let ready = net.targets.filter { !$0.code.isEmpty }
+                        Button { net.sendMany(ready, urls: selection.items.map(\.url)) } label: {
+                            Label("Kirim ke \(ready.count) perangkat", systemImage: "paperplane").frame(maxWidth: .infinity)
+                        }
+                        .disabled(net.busy || selection.busy || ready.isEmpty)
+                        if let result = net.benchmarkResult { Text("Hasil uji kecepatan: \(result)").foregroundStyle(.tint) }
+                        Text("Penerima akan diminta menyetujui file uji 32 MiB bernama warp-benchmark.bin.").font(.footnote).foregroundStyle(.secondary)
+                    } header: { Text("Tambah manual") } footer: { Text(networkNotice) }
                     Section { TransferStatus() }
                 }
             }
@@ -74,10 +113,24 @@ struct SendView: View {
                 Task { await selection.add(photos: new) }
             }
             .quickLookPreview($preview)
+            .sheet(isPresented: $scanning) {
+                QRScannerSheet { text in
+                    guard let target = parseLink(text) else { return false }
+                    net.addTarget(name: target.address.split(separator: ",").first.map(String.init) ?? target.address, address: target.address, code: target.code)
+                    return true
+                }
+            }
+            .onAppear { applySelection() }
+            .onChange(of: net.selected) { _, _ in applySelection() }
             .alert("Gagal", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(model.error ?? "") }
         }
+    }
+
+    private func applySelection() {
+        guard let device = net.selected else { return }
+        net.addTarget(name: device.id, address: device.address); net.selected = nil
     }
 
     private func row(_ item: SelectedItem) -> some View {

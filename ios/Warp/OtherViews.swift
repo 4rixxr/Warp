@@ -1,10 +1,11 @@
 import SwiftUI
 import UIKit
 
-let networkNotice = "Di perangkat penerima buka Terima, lalu salin alamat dan kodenya ke halaman Kirim."
+let networkNotice = "Di perangkat lain buka Terima lalu Mulai menerima, atau scan QR-nya di halaman Kirim."
 
 struct HomeView: View {
     @Binding var tab: AppTab
+    @Environment(NetModel.self) private var net
 
     var body: some View {
         NavigationStack {
@@ -22,7 +23,16 @@ struct HomeView: View {
                         }
                         .controlSize(.large)
                     }
-                    ContentUnavailableView("Hubungkan dua perangkat", systemImage: "laptopcomputer.and.iphone", description: Text(networkNotice))
+                    if net.discovery.devices.isEmpty {
+                        ContentUnavailableView("Belum ada perangkat", systemImage: "laptopcomputer.and.iphone", description: Text(networkNotice))
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Perangkat tersedia").font(.headline)
+                            ForEach(net.discovery.devices) { device in
+                                Button { net.selected = device } label: { LabeledContent(device.id, value: device.os) }
+                            }
+                        }
+                    }
                 }
                 .padding()
                 .frame(maxWidth: 560)
@@ -41,6 +51,7 @@ struct ReceiveView: View {
         NavigationStack {
             List {
                 if let code = net.code {
+                    if let link = net.link { Section("Scan dari pengirim") { QRImage(text: link).frame(maxWidth: .infinity) } }
                     Section("Kode pairing") { Text(code).font(.title2.monospaced().bold()).textSelection(.enabled) }
                     Section("Alamat perangkat ini") {
                         if net.addresses.isEmpty { Text("Tidak ada jaringan. Sambungkan Wi-Fi atau kabel.") }
@@ -74,15 +85,26 @@ struct HistoryView: View {
 
 struct SettingsView: View {
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage("language") private var language = "id"
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Tampilan") {
                     Picker("Tema", selection: $appearance) {
-                        ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                        ForEach(Appearance.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                }
+                Section("Bahasa") {
+                    Picker("Bahasa", selection: $language) {
+                        Text("Bahasa Indonesia").tag("id")
+                        Text("English").tag("en")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("Mesin transfer") {
+                    Text("Ukuran potongan menyesuaikan jaringan. Transfer terputus dilanjutkan dari bagian terakhir. Setiap file diperiksa SHA-256 sebelum dianggap diterima.").font(.footnote)
                 }
                 Section("Tentang") {
                     LabeledContent("Aplikasi", value: "Warp")

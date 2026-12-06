@@ -1,6 +1,7 @@
 name: Warp
 options:
   bundleIdPrefix: com.findxstd
+  developmentLanguage: id
   deploymentTarget: { iOS: "17.0" }
 packages:
   WarpCore: { path: WarpCore }
@@ -14,7 +15,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.findxstd.warp
-        MARKETING_VERSION: "0.2.0"
+        MARKETING_VERSION: "0.5.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -24,10 +25,14 @@ targets:
       path: Warp/Info.plist
       properties:
         CFBundleDisplayName: Warp
+        CFBundleDevelopmentRegion: id
+        CFBundleLocalizations: [id, en]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Warp memakai jaringan lokal untuk mengirim dan menerima file langsung antarperangkat.
         UIFileSharingEnabled: true
+        NSCameraUsageDescription: Warp memakai kamera hanya untuk memindai QR pairing.
+        NSBonjourServices: ["_warp._tcp"]
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

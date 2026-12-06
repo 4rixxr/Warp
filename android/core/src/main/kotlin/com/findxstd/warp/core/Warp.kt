@@ -41,6 +41,18 @@ private const val RESUME = 5; private const val DATA = 6; private const val END 
 private const val BAD = 9; private const val CANCEL = 10; private const val DONE = 11; private const val PING = 12
 private const val VERSION = 1
 private const val CHUNK = 256 * 1024
+const val MIN_CHUNK = 64 * 1024
+const val MAX_CHUNK = 2 * 1024 * 1024
+
+/** Ukuran potongan adaptif; sama dengan core/src/adapt.rs. Penulisan cepat: perbesar, lambat: perkecil. */
+class Chunker {
+    var size = CHUNK; private set
+    fun observe(bytes: Int, tookNanos: Long) {
+        if (bytes < size) return
+        if (tookNanos < 8_000_000L) size = minOf(size * 2, MAX_CHUNK)
+        else if (tookNanos > 250_000_000L) size = maxOf(size / 2, MIN_CHUNK)
+    }
+}
 private const val MAX_FRAME = 8 * 1024 * 1024
 private const val MAX_FILES = 50_000
 private const val PARTIAL_DIR = ".warp-partial"
@@ -127,7 +139,8 @@ fun send(input: InputStream, out: OutputStream, files: List<Source>, control: Tr
     when (readFrame(reply).type) { ACCEPT -> {}; REJECT -> throw WarpException.Rejected(); else -> throw WarpException.Protocol("balasan tak terduga") }
     val total = files.sumOf { it.entry.size }
     var done = 0L
-    val buffer = ByteArray(CHUNK)
+    val buffer = ByteArray(MAX_CHUNK)
+    val chunker = Chunker()
     files.forEachIndexed { index, source ->
         writeFrame(out, BEGIN, long(index.toLong()))
         val resume = readFrame(reply)
@@ -143,10 +156,10 @@ fun send(input: InputStream, out: OutputStream, files: List<Source>, control: Tr
             while (position < size) {
                 if (!control.gate { writeFrame(out, PING) }) { runCatching { writeFrame(out, CANCEL) }; throw WarpException.Cancelled() }
                 val limit = if (position < offset) offset else size
-                val want = minOf(limit - position, CHUNK.toLong()).toInt()
+                val want = minOf(limit - position, chunker.size.toLong()).toInt()
                 file.readFully(buffer, 0, want)
                 hash.update(buffer, 0, want)
-                if (position >= offset) writeFrame(out, DATA, buffer, want)
+                if (position >= offset) { val t0 = System.nanoTime(); writeFrame(out, DATA, buffer, want); chunker.observe(want, System.nanoTime() - t0) }
                 position += want; done += want; progress(done, total)
             }
         }

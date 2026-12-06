@@ -11,3 +11,16 @@ Protokol transfer (PROTOCOL.md) berjalan di dalam saluran ini. Port bawaan TCP 4
 
 Batasan yang diketahui: tanpa forward secrecy (siapa pun yang mendapat kode DAN rekaman lalu lintas sesi itu
 bisa membacanya); belum ada daftar perangkat tepercaya; belum diaudit pihak luar.
+
+## Pencarian perangkat dan QR
+- mDNS `_warp._tcp` diumumkan hanya selama mode terima. Isinya nama perangkat, alamat, port, dan jenis sistem. Kode tidak ikut.
+- Daftar perangkat bisa dipalsukan oleh siapa pun di jaringan yang sama. Perangkat palsu tidak mengetahui kode,
+  sehingga jabat tangan gagal sebelum ada data file yang dikirim.
+- QR memuat kode pairing: `warp://pair?v=1&c=KODE&p=PORT&h=ip,ip`. Siapa pun yang melihat QR itu bisa mengirim
+  permintaan; penerima tetap harus menyetujui. Hanya alamat jaringan lokal yang diterima dari QR.
+- Port: TCP 47800 hanya terbuka selama mode terima. UDP 5353 dipakai untuk mencari perangkat selama aplikasi berjalan.
+
+## Mesin adaptif dan multi perangkat
+- Ukuran potongan hanya mengubah isi frame DATA (maks 2 MiB, batas frame tetap 8 MiB); verifikasi SHA-256 dan enkripsi tidak berubah.
+- Multi perangkat membuka satu koneksi terenkripsi per penerima dengan kode masing-masing. Kode satu penerima tidak dipakai untuk penerima lain.
+- Uji kecepatan memakai persetujuan penerima yang sama; tidak ada penerimaan otomatis.

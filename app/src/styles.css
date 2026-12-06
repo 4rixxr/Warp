@@ -24,3 +24,4 @@ ul{list-style:none;margin:0;padding:0}.row{display:flex;align-items:center;gap:1
 input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:220px}
 button:disabled{opacity:.5;cursor:default}progress{width:100%;margin-top:20px;accent-color:var(--accent)}
 .code{font:700 28px ui-monospace,Consolas,monospace;letter-spacing:2px;margin:8px 0;user-select:all}.ok{color:var(--accent);font-weight:600}.bad{color:#d9534f;font-weight:600}
+.qr{display:block;border-radius:12px;margin-top:10px;background:#fff}video{width:100%;max-width:420px;border-radius:8px;background:#000}

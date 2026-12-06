@@ -48,6 +48,7 @@ public func send(_ s: ByteStream, files: [Source], control: TransferControl = Tr
     }
     let total = files.reduce(0) { $0 + $1.entry.size }
     var done: UInt64 = 0
+    var chunker = Chunker()
     for (index, source) in files.enumerated() {
         try writeFrame(s, .begin, UInt64(index).bigEndianData)
         let (type, payload) = try readFrame(s)
@@ -66,9 +67,13 @@ public func send(_ s: ByteStream, files: [Source], control: TransferControl = Tr
                     try? writeFrame(s, .cancel); throw WarpError.cancelled
                 }
                 let limit = position < offset ? offset : size
-                let piece = try readExactly(file, Int(min(limit - position, UInt64(chunkSize))))
+                let piece = try readExactly(file, Int(min(limit - position, UInt64(chunker.size))))
                 hash.update(data: piece)
-                if position >= offset { try writeFrame(s, .data, piece) }
+                if position >= offset {
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    try writeFrame(s, .data, piece)
+                    chunker.observe(bytes: piece.count, tookNanos: DispatchTime.now().uptimeNanoseconds - start)
+                }
                 position += UInt64(piece.count); done += UInt64(piece.count)
                 progress(done, total)
             }

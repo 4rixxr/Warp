@@ -59,3 +59,15 @@ fn tmp(n: &str) -> PathBuf {
     assert_eq!(cleanup_partials(&t.join("dst"), Duration::ZERO).unwrap(), 1);
     assert!(d.join("catatan.txt").exists()); assert_eq!(cleanup_partials(&t.join("src"), Duration::ZERO).unwrap(), 0);
 }
+
+#[test] fn adaptive_chunk_grows_shrinks_and_stays_in_bounds() {
+    use warp_core::adapt::*;
+    let ms = Duration::from_millis;
+    let mut c = Chunker::default();
+    for _ in 0..20 { let n = c.size(); c.observe(n, ms(1)); }
+    assert_eq!(c.size(), MAX_CHUNK);
+    for _ in 0..20 { let n = c.size(); c.observe(n, ms(600)); }
+    assert_eq!(c.size(), MIN_CHUNK);
+    let n = c.size(); c.observe(n, ms(50)); assert_eq!(c.size(), MIN_CHUNK); // kondisi sedang: tetap
+    c.observe(10, ms(1)); assert_eq!(c.size(), MIN_CHUNK);                   // potongan sisa diabaikan
+}

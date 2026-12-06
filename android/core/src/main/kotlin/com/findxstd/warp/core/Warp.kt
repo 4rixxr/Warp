@@ -22,6 +22,7 @@ class Source(val entry: Entry, val open: () -> InputStream)
 
 class TransferControl {
     @Volatile private var state = 0
+    val cancelled get() = state == 2
     @Synchronized fun pause() { if (state == 0) state = 1 }
     @Synchronized fun resume() { if (state == 1) state = 0 }
     @Synchronized fun cancel() { state = 2 }

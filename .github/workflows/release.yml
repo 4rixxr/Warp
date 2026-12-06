@@ -13,6 +13,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
         working-directory: core
+      - run: cargo test
+        working-directory: core-aes
       - run: npm install
         working-directory: app
       - run: npm run tauri build
@@ -72,12 +74,12 @@ jobs:
       - name: Buat release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.1.0-build.${{ github.run_number }}
+          TAG: v0.2.0-build.${{ github.run_number }}
           STATUS: "Windows: ${{ needs.windows.result }}, Android: ${{ needs.android.result }}, iOS: ${{ needs.ios.result }}"
         run: |
           shopt -s nullglob
           files=(dist/*)
           if [ ${#files[@]} -eq 0 ]; then echo "Semua build gagal, tidak ada yang dirilis."; exit 1; fi
           (cd dist && sha256sum * > ../SHA256SUMS.txt)
-          printf '%s\n\n%s\n\n%s\n' "Versi pengembangan: belum bisa mengirim file antarperangkat." "$STATUS" "IPA belum ditandatangani. APK memakai kunci debug." > notes.md
+          printf '%s\n\n%s\n\n%s\n' "Versi pengembangan: kirim dan terima lewat alamat IP + kode pairing." "$STATUS" "IPA belum ditandatangani. APK memakai kunci debug." > notes.md
           gh release create "$TAG" "${files[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Warp $TAG" --notes-file notes.md --prerelease

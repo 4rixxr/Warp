@@ -3,12 +3,14 @@ import SwiftUI
 @main
 struct WarpApp: App {
     @State private var selection = SelectionModel()
+    @State private var net = NetModel()
     @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(selection)
+                .environment(net)
                 .preferredColorScheme(appearance.scheme)
         }
     }
@@ -25,6 +27,7 @@ enum AppTab: Hashable { case home, send, receive, history, settings }
 
 struct RootView: View {
     @State private var tab = AppTab.home
+    @Environment(NetModel.self) private var net
 
     // Di iOS 26+ TabView otomatis memakai bar Liquid Glass.
     var body: some View {
@@ -36,5 +39,12 @@ struct RootView: View {
             SettingsView().tabItem { Label("Pengaturan", systemImage: "gearshape") }.tag(AppTab.settings)
         }
         .minimizingTabBar()
+        .onChange(of: net.incoming?.id) { _, id in if id != nil { tab = .receive } }
+        .alert("Terima file?", isPresented: Binding(get: { net.incoming != nil }, set: { _ in }), presenting: net.incoming) { _ in
+            Button("Terima") { net.answer(true) }
+            Button("Tolak", role: .cancel) { net.answer(false) }
+        } message: { request in
+            Text("\(request.entries.count) file dari \(request.from), \(formatSize(request.entries.reduce(0) { $0 + $1.size }))\n" + request.entries.prefix(5).map(\.path).joined(separator: "\n"))
+        }
     }
 }

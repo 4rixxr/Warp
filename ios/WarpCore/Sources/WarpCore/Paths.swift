@@ -25,6 +25,16 @@ public func safeRelative(_ path: String) throws -> [String] {
     return parts
 }
 
+/// Ubah nama menjadi nama yang sah di semua platform.
+public func portableName(_ name: String) -> String {
+    let forbidden = Set("/\\:<>\"|?*".unicodeScalars)
+    var s = String(String.UnicodeScalarView(name.unicodeScalars.map { $0.properties.generalCategory == .control || forbidden.contains($0) ? "_" : $0 }))
+    while s.hasSuffix(".") || s.hasSuffix(" ") { s.removeLast() }
+    while s.utf8.count > 200 { s.removeFirst() }
+    if s.isEmpty { s = "file" }
+    return (try? safeRelative(s)) != nil ? s : "_" + s
+}
+
 /// Tipe item tanpa mengikuti symlink. nil berarti belum ada.
 func itemType(_ url: URL) -> FileAttributeType? {
     (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
@@ -65,7 +75,7 @@ public func collect(_ urls: [URL]) throws -> [Source] {
         switch attributes[.type] as? FileAttributeType {
         case .typeDirectory?:
             for name in try FileManager.default.contentsOfDirectory(atPath: url.path).sorted() {
-                try walk(url.appendingPathComponent(name), relative + "/" + name)
+                try walk(url.appendingPathComponent(name), relative + "/" + portableName(name))
             }
         case .typeRegular?:
             _ = try safeRelative(relative)
@@ -76,6 +86,6 @@ public func collect(_ urls: [URL]) throws -> [Source] {
         default: break
         }
     }
-    for url in urls { try walk(url, url.lastPathComponent) }
+    for url in urls { try walk(url, portableName(url.lastPathComponent)) }
     return out
 }

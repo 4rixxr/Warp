@@ -2,6 +2,7 @@
 //! Generik atas Read + Write supaya lapisan TLS bisa membungkus TCP.
 //! JANGAN dibuka ke jaringan tanpa TLS dan autentikasi perangkat.
 pub mod meter;
+pub mod secure;
 pub mod session;
 pub mod sha256;
 use sha256::Sha256;

@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 
 struct SendView: View {
     @Environment(SelectionModel.self) private var selection
+    @Environment(NetModel.self) private var net
+    @AppStorage("address") private var address = ""
+    @State private var code = ""
     @State private var importing = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var preview: URL?
@@ -24,15 +27,24 @@ struct SendView: View {
                                 .foregroundStyle(.primary)
                         }
                         .onDelete { selection.remove(at: $0) }
+                        .deleteDisabled(net.busy)
                     }
-                    Section("Perangkat tujuan") { Text(networkNotice).foregroundStyle(.secondary) }
+                    Section {
+                        TextField("Alamat IP penerima", text: $address).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+                        TextField("Kode pairing", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().monospaced()
+                        Button { net.send(address: address, codeText: code, urls: selection.items.map(\.url)) } label: {
+                            Label("Kirim", systemImage: "paperplane").frame(maxWidth: .infinity)
+                        }
+                        .disabled(net.busy || selection.busy || address.isEmpty || code.isEmpty)
+                    } header: { Text("Perangkat tujuan") } footer: { Text(networkNotice) }
+                    Section { TransferStatus() }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(AuroraBackground())
             .navigationTitle("Kirim")
             .toolbar {
-                if !selection.items.isEmpty { Button("Hapus semua", role: .destructive) { selection.clear() } }
+                if !selection.items.isEmpty { Button("Hapus semua", role: .destructive) { selection.clear() }.disabled(net.busy) }
             }
             .safeAreaInset(edge: .bottom) {
                 GlassGroup {

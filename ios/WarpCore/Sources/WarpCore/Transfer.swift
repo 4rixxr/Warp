@@ -11,6 +11,7 @@ public final class TransferControl: @unchecked Sendable {
     public func pause() { change { if $0 == .running { $0 = .paused } } }
     public func resume() { change { if $0 == .paused { $0 = .running } } }
     public func cancel() { change { $0 = .cancelled } }
+    public var isCancelled: Bool { current == .cancelled }
     /// Menahan thread selama dijeda. Jangan panggil dari main thread.
     func gate(idle: () throws -> Void) rethrows -> Bool {
         var last = Date()

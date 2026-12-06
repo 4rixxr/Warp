@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-let networkNotice = "Jaringan belum diaktifkan di versi pengembangan ini. Enkripsi dan pairing harus selesai lebih dulu."
+let networkNotice = "Di perangkat penerima buka Terima, lalu salin alamat dan kodenya ke halaman Kirim."
 
 struct HomeView: View {
     @Binding var tab: AppTab
@@ -22,7 +22,7 @@ struct HomeView: View {
                         }
                         .controlSize(.large)
                     }
-                    ContentUnavailableView("Belum ada perangkat", systemImage: "laptopcomputer.and.iphone", description: Text(networkNotice))
+                    ContentUnavailableView("Hubungkan dua perangkat", systemImage: "laptopcomputer.and.iphone", description: Text(networkNotice))
                 }
                 .padding()
                 .frame(maxWidth: 560)
@@ -35,11 +35,29 @@ struct HomeView: View {
 }
 
 struct ReceiveView: View {
+    @Environment(NetModel.self) private var net
+
     var body: some View {
         NavigationStack {
-            ContentUnavailableView("Penerimaan belum tersedia", systemImage: "arrow.down.circle", description: Text(networkNotice))
-                .background(AuroraBackground())
-                .navigationTitle("Terima")
+            List {
+                if let code = net.code {
+                    Section("Kode pairing") { Text(code).font(.title2.monospaced().bold()).textSelection(.enabled) }
+                    Section("Alamat perangkat ini") {
+                        if net.addresses.isEmpty { Text("Tidak ada jaringan. Sambungkan Wi-Fi atau kabel.") }
+                        ForEach(net.addresses, id: \.self) { Text($0).textSelection(.enabled) }
+                        Button("Segarkan alamat") { net.refreshAddresses() }
+                    }
+                    Section { Button("Berhenti menerima", role: .destructive) { net.stopReceiving() } }
+                } else {
+                    Section {
+                        Button { net.startReceiving() } label: { Label("Mulai menerima", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
+                    } footer: { Text("Kode baru dibuat setiap kali. Biarkan Warp tetap terbuka di layar.") }
+                }
+                Section { TransferStatus() }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AuroraBackground())
+            .navigationTitle("Terima")
         }
     }
 }

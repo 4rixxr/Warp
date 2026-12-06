@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -38,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private const val NOTICE = "Jaringan belum diaktifkan di versi pengembangan ini. Enkripsi dan pairing harus selesai lebih dulu."
+private const val NOTICE = "Di perangkat penerima buka Terima, lalu masukkan alamat dan kodenya di halaman Kirim."
 
 private val Light = lightColorScheme(primary = Color(0xFF0B7C6D), onPrimary = Color.White, secondaryContainer = Color(0xFFCDF3E6),
     onSecondaryContainer = Color(0xFF0B1F24), background = Color(0xFFF4F8F7), surface = Color(0xFFF4F8F7), surfaceContainer = Color.White, onSurface = Color(0xFF0B1F24))
@@ -70,11 +73,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun App(theme: String, setTheme: (String) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val model: SelectionModel = viewModel()
+    val net: NetModel = viewModel()
+    LocalView.current.keepScreenOn = net.busy || net.code != null
+    LaunchedEffect(net.incoming) { if (net.incoming != null) tab = Tab.Receive }
     BackHandler(enabled = tab != Tab.Home) { tab = Tab.Home }
     Scaffold(
         topBar = { TopAppBar(title = { Text(if (tab == Tab.Home) "Warp" else tab.title) }) },
@@ -86,11 +92,11 @@ private fun App(theme: String, setTheme: (String) -> Unit) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 16.dp)) {
             when (tab) {
                 Tab.Home -> Home { tab = it }
-                Tab.Send -> SendScreen(model)
-                Tab.Receive -> Empty(Icons.Outlined.Download, "Penerimaan belum tersedia", NOTICE)
+                Tab.Send -> SendScreen(model, net)
+                Tab.Receive -> ReceiveScreen(net)
                 Tab.History -> Empty(Icons.Outlined.History, "Riwayat kosong", "Transfer yang sudah dilakukan akan tercatat di sini.")
                 Tab.Settings -> SettingsScreen(theme, setTheme)
             }
@@ -119,12 +125,12 @@ private fun Home(go: (Tab) -> Unit) {
             Button({ go(Tab.Send) }, Modifier.weight(1f)) { Text("Kirim") }
             OutlinedButton({ go(Tab.Receive) }, Modifier.weight(1f)) { Text("Terima") }
         }
-        Empty(Icons.Outlined.Devices, "Belum ada perangkat", NOTICE, Modifier.fillMaxWidth())
+        Empty(Icons.Outlined.Devices, "Hubungkan dua perangkat", NOTICE, Modifier.fillMaxWidth())
     }
 }
 
 @Composable
-private fun SendScreen(model: SelectionModel) {
+private fun SendScreen(model: SelectionModel, net: NetModel) {
     val context = LocalContext.current
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.addFiles(it) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) model.addFolder(it) }
@@ -160,8 +166,60 @@ private fun SendScreen(model: SelectionModel) {
                     )
                 }
             }
-            Text("Perangkat tujuan: $NOTICE", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+            val prefs = remember { context.getSharedPreferences("warp", Context.MODE_PRIVATE) }
+            var address by rememberSaveable { mutableStateOf(prefs.getString("address", "")!!) }
+            var code by rememberSaveable { mutableStateOf("") }
+            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Alamat IP penerima") })
+            OutlinedTextField(code, { code = it.uppercase() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Kode pairing") })
+            Button({ net.sendItems(address, code, model.items.toList()) }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                enabled = !net.busy && model.loading == 0 && address.isNotBlank() && code.isNotBlank()) { Text("Kirim") }
+            Status(net)
         }
+    }
+}
+
+@Composable
+private fun Status(net: NetModel) {
+    val context = LocalContext.current
+    if (net.busy) {
+        if (net.total > 0) LinearProgressIndicator({ net.done.toFloat() / net.total }, Modifier.fillMaxWidth())
+        else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(if (net.done > 0) "${Formatter.formatFileSize(context, net.done)} / ${Formatter.formatFileSize(context, net.total)} · ${Formatter.formatFileSize(context, net.speed)}/dtk" else "Menunggu...",
+                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton({ net.cancel() }) { Text("Batalkan") }
+        }
+    }
+    net.message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.primary) }
+}
+
+@Composable
+private fun ReceiveScreen(net: NetModel) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val code = net.code
+        if (code == null) {
+            Text("Penerima membuat kode baru setiap kali mulai. Biarkan aplikasi tetap terbuka.")
+            Button({ net.startReceiving() }, Modifier.fillMaxWidth()) { Text("Mulai menerima") }
+        } else {
+            Text("Masukkan di perangkat pengirim:")
+            SelectionContainer { Text(code, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace) }
+            Text("Alamat perangkat ini", style = MaterialTheme.typography.titleMedium)
+            if (net.addresses.isEmpty()) Text("Tidak ada jaringan. Sambungkan Wi-Fi atau aktifkan USB tethering.")
+            else SelectionContainer { Text(net.addresses.joinToString("\n")) }
+            TextButton({ net.refreshAddresses() }) { Text("Segarkan alamat") }
+            OutlinedButton({ net.stopReceiving() }, Modifier.fillMaxWidth()) { Text("Berhenti menerima") }
+        }
+        Status(net)
+    }
+    net.incoming?.let { request ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Terima ${request.entries.size} file?") },
+            text = { Text("Dari ${request.from}, ${Formatter.formatFileSize(context, request.entries.sumOf { it.size })}\n" + request.entries.take(6).joinToString("\n") { it.path }) },
+            confirmButton = { TextButton({ net.answer(true) }) { Text("Terima") } },
+            dismissButton = { TextButton({ net.answer(false) }) { Text("Tolak") } },
+        )
     }
 }
 
